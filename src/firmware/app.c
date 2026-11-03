@@ -59,6 +59,19 @@ static uint16_t pretension_cutoff_speed_rpm_x10;
 
 static bool lights_state = false;
 
+#define PRESSURE_FIFO_LEN		16
+
+typedef struct
+{
+	uint32_t epoch;
+	int32_t value_x100;
+} pressure_sample_t;
+
+static pressure_sample_t pressure_fifo[PRESSURE_FIFO_LEN];
+static uint8_t pressure_fifo_head;
+static uint8_t pressure_fifo_tail;
+static uint8_t pressure_fifo_count;
+
 void apply_pas_cadence(uint8_t* target_current, uint8_t throttle_percent);
 #if HAS_TORQUE_SENSOR
 void apply_pas_torque(uint8_t* target_current);
@@ -312,6 +325,58 @@ void app_set_wheel_max_speed_rpm(uint16_t value)
 		eventlog_write_data(EVT_DATA_WHEEL_SPEED_PPM, value);
 		reload_assist_params();
 	}
+}
+
+void app_push_pressure(uint32_t epoch, int32_t value_x100)
+{
+	pressure_fifo[pressure_fifo_head].epoch = epoch;
+	pressure_fifo[pressure_fifo_head].value_x100 = value_x100;
+
+	++pressure_fifo_head;
+	if (pressure_fifo_head == PRESSURE_FIFO_LEN)
+	{
+		pressure_fifo_head = 0;
+	}
+
+	if (pressure_fifo_count == PRESSURE_FIFO_LEN)
+	{
+		// Full, drop the oldest sample
+		++pressure_fifo_tail;
+		if (pressure_fifo_tail == PRESSURE_FIFO_LEN)
+		{
+			pressure_fifo_tail = 0;
+		}
+	}
+	else
+	{
+		++pressure_fifo_count;
+	}
+}
+
+uint8_t app_get_pressure_count()
+{
+	return pressure_fifo_count;
+}
+
+bool app_pop_pressure(uint32_t* epoch, int32_t* value_x100)
+{
+	if (pressure_fifo_count == 0)
+	{
+		return false;
+	}
+
+	*epoch = pressure_fifo[pressure_fifo_tail].epoch;
+	*value_x100 = pressure_fifo[pressure_fifo_tail].value_x100;
+
+	++pressure_fifo_tail;
+	if (pressure_fifo_tail == PRESSURE_FIFO_LEN)
+	{
+		pressure_fifo_tail = 0;
+	}
+
+	--pressure_fifo_count;
+
+	return true;
 }
 
 uint8_t app_get_assist_level()

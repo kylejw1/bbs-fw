@@ -64,6 +64,10 @@ void app_set_lights(bool on);
 void app_set_operation_mode(uint8_t mode);
 void app_set_wheel_max_speed_rpm(uint16_t value);
 
+void app_push_pressure(uint32_t epoch, int32_t value_x100);
+uint8_t app_get_pressure_count();
+bool app_pop_pressure(uint32_t* epoch, int32_t* value_x100);
+
 uint8_t app_get_assist_level();
 uint8_t app_get_lights();
 uint8_t app_get_status_code();

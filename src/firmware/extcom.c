@@ -48,6 +48,7 @@
 #define OPCODE_WRITE_CONFIG						0xf1
 #define OPCODE_WRITE_RESET_CONFIG				0xf2
 #define OPCODE_WRITE_ADC_VOLTAGE_CALIBRATION	0xf3
+#define OPCODE_WRITE_PRESSURE					0xf4
 
 
 // Bafang display communication
@@ -102,6 +103,7 @@ static int16_t process_write_evtlog_enable();
 static int16_t process_write_config();
 static int16_t process_write_reset_config();
 static int16_t process_write_adc_voltage_calibration();
+static int16_t process_write_pressure();
 
 
 static int16_t process_bafang_display_read_status();
@@ -272,6 +274,8 @@ static int16_t try_process_write_request()
 		return process_write_reset_config();
 	case OPCODE_WRITE_ADC_VOLTAGE_CALIBRATION:
 		return process_write_adc_voltage_calibration();
+	case OPCODE_WRITE_PRESSURE:
+		return process_write_pressure();
 	}
 
 	return DISCARD;
@@ -548,6 +552,37 @@ static int16_t process_write_adc_voltage_calibration()
 	return 5;
 }
 
+#define PRESSURE_FRAME_LEN		11
+
+static int16_t process_write_pressure()
+{
+	if (msg_len < PRESSURE_FRAME_LEN)
+	{
+		return KEEP;
+	}
+
+	if (compute_checksum(msgbuf, PRESSURE_FRAME_LEN - 1) == msgbuf[PRESSURE_FRAME_LEN - 1])
+	{
+		uint32_t epoch = ((uint32_t)msgbuf[2] << 24) |
+			((uint32_t)msgbuf[3] << 16) |
+			((uint32_t)msgbuf[4] << 8) |
+			(uint32_t)msgbuf[5];
+
+		uint32_t value = ((uint32_t)msgbuf[6] << 24) |
+			((uint32_t)msgbuf[7] << 16) |
+			((uint32_t)msgbuf[8] << 8) |
+			(uint32_t)msgbuf[9];
+
+		app_push_pressure(epoch, (int32_t)value);
+	}
+	else
+	{
+		eventlog_write(EVT_ERROR_EXTCOM_CHEKSUM);
+		return DISCARD;
+	}
+
+	return PRESSURE_FRAME_LEN;
+}
 
 static int16_t process_bafang_display_read_status()
 {
