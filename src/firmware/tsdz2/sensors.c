@@ -37,6 +37,7 @@ static uint16_t pas_stop_delay_periods;
 static volatile uint16_t speed_ticks_period_length; // pulse length counted in interrupt frequency (100us)
 static uint16_t speed_period_counter;
 static bool speed_prev_state;
+static volatile uint16_t speed_pulse_counter;
 static uint8_t speed_ticks_per_rpm;
 
 extern void torque_sensor_init();
@@ -169,6 +170,16 @@ uint16_t speed_sensor_get_rpm_x10()
 	return 0;
 }
 
+uint16_t speed_sensor_get_pulse_counter()
+{
+	uint16_t tmp;
+	TIM4->IER &= ~TIM4_IT_UPDATE; // disable timer4 interrupts
+	tmp = speed_pulse_counter;
+	TIM4->IER |= TIM4_IT_UPDATE;
+
+	return tmp;
+}
+
 
 int16_t temperature_contr_x100()
 {
@@ -265,6 +276,7 @@ void isr_timer4_ovf(void) __interrupt(ITC_IRQ_TIM4_OVF)
 				speed_ticks_period_length = 0;
 			}
 
+			++speed_pulse_counter;
 			speed_period_counter = 0;
 		}
 		else

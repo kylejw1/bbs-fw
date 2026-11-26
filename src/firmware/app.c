@@ -59,18 +59,55 @@ static uint16_t pretension_cutoff_speed_rpm_x10;
 
 static bool lights_state = false;
 
-#define PRESSURE_FIFO_LEN		16
+// Every altitude sample is queued with the wheel tick count and the time it
+// arrived. Every SLOPE_UPDATE_MS the slope is taken between the newest entry and
+// the oldest one that is still inside SLOPE_WINDOW_MS.
+#define SLOPE_WINDOW_MS			4000
+#define SLOPE_UPDATE_MS			400
+
+// How often the computed grade is pushed to the middleman. It is for a display,
+// not for control, so a second is plenty and costs 4 bytes on a 1200-baud bus.
+#define SLOPE_SEND_MS			1000
+
+// Entries kept: 4 s of window at 8 Hz is 32 samples
+#define SLOPE_FIFO_LEN			32
+
+// Above this the distance between the two entries does not fit in 16 bits
+#define SLOPE_MAX_PULSES		29
+
+// Height per unit of altitude from the display, scaled to 1/64 of a mm per
+// decimetre travelled: 10 mm per cm * 64 / 100 mm per dm = 6400
+#define SLOPE_HEIGHT_RATIO		6400
 
 typedef struct
 {
-	uint32_t epoch;
-	int32_t value_x100;
-} pressure_sample_t;
+	uint16_t epoch;
+	uint16_t ticks;
+	int16_t altitude;
+} slope_entry_t;
 
-static pressure_sample_t pressure_fifo[PRESSURE_FIFO_LEN];
-static uint8_t pressure_fifo_head;
-static uint8_t pressure_fifo_tail;
-static uint8_t pressure_fifo_count;
+static slope_entry_t slope_fifo[SLOPE_FIFO_LEN];
+static uint8_t slope_fifo_head;
+static uint8_t slope_fifo_count;
+
+static uint16_t wheel_mm_per_pulse;
+
+static bool slope_valid;
+static int16_t slope_permille;
+static uint16_t slope_newest_ms;
+static uint16_t slope_last_update_ms;
+static uint16_t slope_last_send_ms;
+
+static uint16_t slope_now_ms;
+static uint16_t slope_pulses;
+static uint16_t slope_distance_mm;
+static uint16_t slope_ratio;
+static int16_t slope_altitude;
+static int16_t slope_limit;
+static uint8_t slope_newest;
+static uint8_t slope_oldest;
+static uint8_t slope_prev;
+static uint8_t slope_i;
 
 void apply_pas_cadence(uint8_t* target_current, uint8_t throttle_percent);
 #if HAS_TORQUE_SENSOR
@@ -87,6 +124,8 @@ bool apply_shift_sensor_interrupt(uint8_t* target_current);
 bool apply_brake(uint8_t* target_current);
 void apply_current_ramp_up(uint8_t* target_current, bool enable);
 void apply_current_ramp_down(uint8_t* target_current, bool enable);
+
+void update_slope();
 
 bool check_power_block();
 void block_power_for(uint16_t ms);
@@ -143,6 +182,23 @@ void app_init()
 
 void app_process()
 {
+	if ((uint16_t)(system_ms() - slope_last_update_ms) >= SLOPE_UPDATE_MS)
+	{
+		slope_last_update_ms = (uint16_t)system_ms();
+		update_slope();
+	}
+
+	if ((uint16_t)(system_ms() - slope_last_send_ms) >= SLOPE_SEND_MS)
+	{
+		slope_last_send_ms = (uint16_t)system_ms();
+
+		int16_t grade_permille;
+		if (app_get_slope(&grade_permille))
+		{
+			eventlog_write_slope(grade_permille);
+		}
+	}
+
 	uint8_t target_current = 0;
 	uint8_t target_cadence = assist_level_data.level.max_cadence_percent;
 	uint8_t throttle_percent = throttle_map_response(throttle_read());
@@ -209,6 +265,32 @@ void app_process()
 			{
 				target_current = 1;
 			}
+		}
+
+		// Grade boost. Uphill only: on the flat or downhill the targets are left
+		// exactly as the assist level configured them, so this cannot make the
+		// bike behave differently anywhere except on a climb.
+		//
+		// The grade is kept in permille (1000 x rise/run) and the multiplier is
+		// (100 + permille) / 100, i.e. +10x the grade fraction:
+		//   5% (50 permille) -> x1.5
+		//  10% (100 permille) -> x2.0
+		//  20% (200 permille) -> x3.0, and the firmware clips the grade at 512
+		// permille, so x6.12 is the hard ceiling before the 100% clamp bites.
+		//
+		// Deliberately placed BEFORE the speed/thermal/LVC limiters and the ramp:
+		// those exist to protect the motor, and multiplying a limit after it has
+		// been applied would quietly defeat it.
+		int16_t grade_permille;
+		if (app_get_slope(&grade_permille) && grade_permille > 0)
+		{
+			uint32_t mult = 100u + (uint16_t)grade_permille;
+
+			uint16_t boosted_current = (uint16_t)(((uint32_t)target_current * mult) / 100u);
+			uint16_t boosted_cadence = (uint16_t)(((uint32_t)target_cadence * mult) / 100u);
+
+			target_current = (uint8_t)(boosted_current > 100u ? 100u : boosted_current);
+			target_cadence = (uint8_t)(boosted_cadence > 100u ? 100u : boosted_cadence);
 		}
 	}
 
@@ -327,56 +409,119 @@ void app_set_wheel_max_speed_rpm(uint16_t value)
 	}
 }
 
+void update_slope()
+{
+	slope_now_ms = (uint16_t)system_ms();
+
+	if (slope_fifo_count < 2)
+	{
+		slope_valid = false;
+		return;
+	}
+
+	slope_newest = slope_fifo_head == 0 ? (uint8_t)(SLOPE_FIFO_LEN - 1) : (uint8_t)(slope_fifo_head - 1);
+	slope_oldest = slope_newest;
+
+	// walk back while the older entry is still inside the window
+	for (slope_i = 1; slope_i < slope_fifo_count; ++slope_i)
+	{
+		slope_prev = slope_oldest == 0 ? (uint8_t)(SLOPE_FIFO_LEN - 1) : (uint8_t)(slope_oldest - 1);
+
+		if ((uint16_t)(slope_now_ms - slope_fifo[slope_prev].epoch) >= SLOPE_WINDOW_MS)
+		{
+			break;
+		}
+
+		slope_oldest = slope_prev;
+	}
+
+	if (slope_oldest == slope_newest)
+	{
+		slope_valid = false;
+		return;
+	}
+
+	slope_pulses = (uint16_t)(slope_fifo[slope_newest].ticks - slope_fifo[slope_oldest].ticks);
+
+	if (slope_pulses == 0 || slope_pulses > SLOPE_MAX_PULSES)
+	{
+		slope_valid = false;
+		return;
+	}
+
+	slope_distance_mm = slope_pulses * wheel_mm_per_pulse;
+
+	if (slope_distance_mm < 100)
+	{
+		slope_valid = false;
+		return;
+	}
+
+	slope_altitude = slope_fifo[slope_newest].altitude - slope_fifo[slope_oldest].altitude;
+
+	// ratio is 1/64 of a mm of altitude per decimetre travelled
+	slope_ratio = (uint16_t)(SLOPE_HEIGHT_RATIO / (slope_distance_mm / 100));
+
+	// keep altitude * ratio inside 16 bits, which only clips above 50% grade
+	slope_limit = (int16_t)(32767 / slope_ratio);
+
+	if (slope_altitude > slope_limit)
+	{
+		slope_altitude = slope_limit;
+	}
+	else if (slope_altitude < -slope_limit)
+	{
+		slope_altitude = -slope_limit;
+	}
+
+	slope_permille = (int16_t)((slope_altitude * (int16_t)slope_ratio) / 64);
+	slope_valid = true;
+}
+
 void app_push_pressure(uint32_t epoch, int32_t value_x100)
 {
-	pressure_fifo[pressure_fifo_head].epoch = epoch;
-	pressure_fifo[pressure_fifo_head].value_x100 = value_x100;
+	// the display's timestamp is not needed, the window runs on firmware time
+	(void)epoch;
 
-	++pressure_fifo_head;
-	if (pressure_fifo_head == PRESSURE_FIFO_LEN)
+	slope_fifo[slope_fifo_head].epoch = (uint16_t)system_ms();
+	slope_fifo[slope_fifo_head].ticks = speed_sensor_get_pulse_counter();
+	slope_fifo[slope_fifo_head].altitude = (int16_t)value_x100;
+
+	slope_newest_ms = slope_fifo[slope_fifo_head].epoch;
+
+	++slope_fifo_head;
+
+	if (slope_fifo_head == SLOPE_FIFO_LEN)
 	{
-		pressure_fifo_head = 0;
+		slope_fifo_head = 0;
 	}
 
-	if (pressure_fifo_count == PRESSURE_FIFO_LEN)
+	if (slope_fifo_count < SLOPE_FIFO_LEN)
 	{
-		// Full, drop the oldest sample
-		++pressure_fifo_tail;
-		if (pressure_fifo_tail == PRESSURE_FIFO_LEN)
-		{
-			pressure_fifo_tail = 0;
-		}
-	}
-	else
-	{
-		++pressure_fifo_count;
+		++slope_fifo_count;
 	}
 }
 
-uint8_t app_get_pressure_count()
+bool app_get_slope(int16_t* grade_permille)
 {
-	return pressure_fifo_count;
-}
-
-bool app_pop_pressure(uint32_t* epoch, int32_t* value_x100)
-{
-	if (pressure_fifo_count == 0)
+	if (!slope_valid)
 	{
 		return false;
 	}
 
-	*epoch = pressure_fifo[pressure_fifo_tail].epoch;
-	*value_x100 = pressure_fifo[pressure_fifo_tail].value_x100;
-
-	++pressure_fifo_tail;
-	if (pressure_fifo_tail == PRESSURE_FIFO_LEN)
-	{
-		pressure_fifo_tail = 0;
-	}
-
-	--pressure_fifo_count;
+	*grade_permille = slope_permille;
 
 	return true;
+}
+
+uint16_t app_get_slope_age_ms()
+{
+	if (!slope_valid)
+	{
+		return 0;
+	}
+
+	return (uint16_t)(system_ms() - slope_newest_ms);
 }
 
 uint8_t app_get_assist_level()
@@ -1048,6 +1193,11 @@ void block_power_for(uint16_t ms)
 
 void reload_assist_params()
 {
+	// circumference in mm, 798/100 approximated as *8 - /50 to keep this in 16 bits
+	uint16_t wheel_size_x10 = EXPAND_U16(g_config.wheel_size_inch_x10_u16h, g_config.wheel_size_inch_x10_u16l);
+	wheel_mm_per_pulse = (uint16_t)((wheel_size_x10 * 8 - wheel_size_x10 / 50) /
+		(g_config.speed_sensor_signals > 0 ? g_config.speed_sensor_signals : 1));
+
 	if (assist_level < ASSIST_PUSH)
 	{
 		assist_level_data.level = g_config.assist_levels[operation_mode][assist_level];

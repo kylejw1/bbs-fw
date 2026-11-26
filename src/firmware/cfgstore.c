@@ -155,9 +155,14 @@ static void load_default_config()
 #endif
 
 	g_config.current_ramp_amps_s = 10;
-	g_config.max_battery_x100v_u16l = (uint8_t)5460;
-	g_config.max_battery_x100v_u16h = (uint8_t)(5460 >> 8);
-	g_config.low_cut_off_v = 42;
+	// 42.0 V, the full-charge point for a 36 V pack. The old 54.6 V is a 48 V
+	// value: on a 36 V pack it makes the gauge top out around 73% when full.
+	g_config.max_battery_x100v_u16l = (uint8_t)4200;
+	g_config.max_battery_x100v_u16h = (uint8_t)(4200 >> 8);
+	// 30 V, for a 36 V pack. The 42 V that shipped here is the 48 V default:
+	// on a 36 V pack it sits above the pack's own full-charge voltage, so the
+	// controller would refuse to assist at all.
+	g_config.low_cut_off_v = 30;
 
 	g_config.use_speed_sensor = 1;
 	g_config.use_shift_sensor = HAS_SHIFT_SENSOR_SUPPORT;

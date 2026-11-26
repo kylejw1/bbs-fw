@@ -76,5 +76,6 @@ void eventlog_set_enabled(bool enabled);
 
 void eventlog_write(uint8_t evt);
 void eventlog_write_data(uint8_t evt, int16_t data);
+void eventlog_write_slope(int16_t grade_permille);
 
 #endif

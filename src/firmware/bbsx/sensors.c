@@ -84,6 +84,7 @@ static uint16_t pas_stop_delay_periods;
 static volatile uint16_t speed_ticks_period_length; // pulse length counted in interrupt frequency (100us)
 static uint16_t speed_period_counter;
 static bool speed_prev_state;
+static volatile uint16_t speed_pulse_counter;
 static uint8_t speed_ticks_per_rpm;
 
 #ifdef PIN_HALL_U
@@ -279,6 +280,17 @@ uint16_t speed_sensor_get_rpm_x10()
 
 	return 0;
 }
+
+uint16_t speed_sensor_get_pulse_counter()
+{
+	uint16_t tmp;
+	ET0 = 0; // disable timer0 interrupts
+	tmp = speed_pulse_counter;
+	ET0 = 1;
+
+	return tmp;
+}
+
 
 #ifdef PIN_HALL_U
 uint16_t hall_get_motor_rpm_x10()
@@ -508,7 +520,8 @@ void sensors_timer0_isr() // runs every 100us, see timers.c
 			{
 				speed_ticks_period_length = 0;
 			}
-				
+
+			++speed_pulse_counter;
 			speed_period_counter = 0;
 		}
 		else

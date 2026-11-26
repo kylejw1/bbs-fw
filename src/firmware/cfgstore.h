@@ -54,7 +54,10 @@
 #define LIGHTS_MODE_ALWAYS_ON			2
 #define LIGHTS_MODE_BRAKE_LIGHT			3
 
-#define CONFIG_VERSION					7
+// Bumped to force every controller to reload defaults on next boot. The
+// stored config is only accepted when its version matches, so this wipes the
+// saved one -- which is how the 36 V defaults below take effect.
+#define CONFIG_VERSION					8
 #define PSTATE_VERSION					1
 
 
