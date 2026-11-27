@@ -99,6 +99,7 @@ static uint16_t wheel_mm_per_pulse;
 
 static bool slope_valid;
 static int16_t slope_permille;
+static int16_t pas_grade_permille;
 static uint16_t slope_newest_ms;
 static uint16_t slope_last_update_ms;
 static uint16_t slope_last_send_ms;
@@ -283,16 +284,18 @@ void app_process()
 			}
 		}
 
-		// Grade boost. Uphill only: on the flat or downhill the targets are left
+		// Grade assist. Uphill only: on the flat or downhill the targets are left
 		// exactly as the assist level configured them, so this cannot make the
 		// bike behave differently anywhere except on a climb.
 		//
-		// The grade is kept in permille (1000 x rise/run) and the multiplier is
-		// (100 + permille) / 100, i.e. +10x the grade fraction:
-		//   5% (50 permille) -> x1.5
-		//  10% (100 permille) -> x2.0
-		//  20% (200 permille) -> x3.0, and the firmware clips the grade at 512
-		// permille, so x6.12 is the hard ceiling before the 100% clamp bites.
+		// The grade is in permille (1000 x rise/run). The current multiplier is
+		// (100 + 4 * grade_percent) / 100, i.e. +4x the grade fraction:
+		//   5% (50 permille) -> x1.20
+		//  10% (100 permille) -> x1.40
+		//  20% (200 permille) -> x1.80
+		// The speed target is handled separately: compute_PAS_target_speed_pct()
+		// adds the grade in permille (0.1 rpm per permille) to the configured
+		// target rpm offset.
 		//
 		// Deliberately placed BEFORE the speed/thermal/LVC limiters and the ramp:
 		// those exist to protect the motor, and multiplying a limit after it has
@@ -300,13 +303,10 @@ void app_process()
 		int16_t grade_permille;
 		if (app_get_slope(&grade_permille) && grade_permille > 0)
 		{
-			uint32_t mult = 100u + (uint16_t)grade_permille;
-
+			uint32_t mult = 100u + ((uint32_t)grade_permille * 4u) / 10u;
 			uint16_t boosted_current = (uint16_t)(((uint32_t)target_current * mult) / 100u);
-			uint16_t boosted_cadence = (uint16_t)(((uint32_t)target_cadence * mult) / 100u);
 
 			target_current = (uint8_t)(boosted_current > 100u ? 100u : boosted_current);
-			target_cadence = (uint8_t)(boosted_cadence > 100u ? 100u : boosted_cadence);
 		}
 	}
 
@@ -1292,9 +1292,15 @@ uint8_t compute_PAS_target_speed_pct()
 		next_fetch_current_cadence_rpm_x10 = system_ms() + 100;
 
 		// Offset the measured pedal cadence by the assist level target rpm offset
-		// so the motor is allowed to run ahead of the rider's legs.
+		// plus the grade in permille. One permille adds 0.1 rpm, so climbs raise
+		// the cadence target with full slope resolution.
 		uint16_t target_rpm_x10 = pas_get_cadence_rpm_x10() +
 			((uint16_t)assist_level_data.level.target_rpm_offset * 10);
+
+		if (app_get_slope(&pas_grade_permille) && pas_grade_permille > 0)
+		{
+			target_rpm_x10 += (uint16_t)pas_grade_permille;
+		}
 
 		current_PAS_target_speed_pct = (uint8_t)CLAMP(
 			MAP32(target_rpm_x10, 0, MAX_CADENCE_RPM_X10, 0, 100), 0, 100);
