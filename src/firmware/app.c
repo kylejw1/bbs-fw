@@ -1028,7 +1028,14 @@ uint8_t compute_PAS_target_speed_pct()
 	if (system_ms() > next_fetch_current_cadence_rpm_x10)
 	{
 		next_fetch_current_cadence_rpm_x10 = system_ms() + 100;
-		current_PAS_target_speed_pct = (uint8_t)MAP32(pas_get_cadence_rpm_x10(), 0, MAX_CADENCE_RPM_X10, 0, 100);
+
+		// Offset the measured pedal cadence by the assist level target rpm offset
+		// so the motor is allowed to run ahead of the rider's legs.
+		uint16_t target_rpm_x10 = pas_get_cadence_rpm_x10() +
+			((uint16_t)assist_level_data.level.target_rpm_offset * 10);
+
+		current_PAS_target_speed_pct = (uint8_t)CLAMP(
+			MAP32(target_rpm_x10, 0, MAX_CADENCE_RPM_X10, 0, 100), 0, 100);
 		filtered_PAS_target_speed_pct = EXPONENTIAL_FILTER(filtered_PAS_target_speed_pct, current_PAS_target_speed_pct, 4);
 	}
 
