@@ -37,12 +37,18 @@ void eventlog_write(uint8_t evt)
 	uart_write(evt);
 	uart_write((uint8_t)0xee + evt);
 }
-// Dedicated slope frame: 0xEA <permille hi> <permille lo> <checksum>.
+// One live snapshot for the middleman dashboard: grade, cadence and the two
+// motor targets, all from the same control-loop pass.
 //
-// Separate from the event-log value frames on purpose: those carry an event id
-// the middleman maps to a string, and a grade is not an event. The middleman
-// swallows this frame like the others so the display never sees it.
-void eventlog_write_slope(int16_t grade_permille)
+//   0xEB, flags, target current %, target speed %,
+//         cadence rpm x10 (hi/lo), grade permille (hi/lo), checksum
+//
+// Flags bit 0 says the grade is valid; before the first completed slope fit the
+// middleman must show "--" rather than 0 %. Everything is big-endian, matching
+// the other frames, and serialised byte by byte rather than by copying a struct
+// -- the 8051 compiler is free to pad and order a struct however it likes.
+void eventlog_write_snapshot(uint8_t target_current_percent, uint8_t target_speed_percent,
+                             uint16_t cadence_rpm_x10, int16_t grade_permille, bool grade_valid)
 {
 	if (!is_enabled)
 	{
@@ -50,8 +56,14 @@ void eventlog_write_slope(int16_t grade_permille)
 	}
 
 	uint8_t checksum = 0;
+	uint8_t flags = grade_valid ? 0x01 : 0x00;
 
-	uart_write(0xea); checksum += (uint8_t)0xea;
+	uart_write(0xeb); checksum += 0xeb;
+	uart_write(flags); checksum += flags;
+	uart_write(target_current_percent); checksum += target_current_percent;
+	uart_write(target_speed_percent); checksum += target_speed_percent;
+	uart_write((uint8_t)(cadence_rpm_x10 >> 8)); checksum += (uint8_t)(cadence_rpm_x10 >> 8);
+	uart_write((uint8_t)cadence_rpm_x10); checksum += (uint8_t)cadence_rpm_x10;
 	uart_write((uint8_t)(grade_permille >> 8)); checksum += (uint8_t)(grade_permille >> 8);
 	uart_write((uint8_t)grade_permille); checksum += (uint8_t)grade_permille;
 	uart_write(checksum);

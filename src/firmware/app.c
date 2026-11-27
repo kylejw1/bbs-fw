@@ -65,9 +65,12 @@ static bool lights_state = false;
 #define SLOPE_WINDOW_MS			3000
 #define SLOPE_UPDATE_MS			400
 
-// How often the computed grade is pushed to the middleman. It is for a display,
-// not for control, so a second is plenty and costs 4 bytes on a 1200-baud bus.
-#define SLOPE_SEND_MS			1000
+// How often the live snapshot -- grade, cadence and the two motor targets -- is
+// pushed to the middleman. It is for a display, not for control, so a second is
+// plenty; sending all of it together keeps the app's values from different
+// instants.
+#define SNAPSHOT_SEND_MS		1000
+static uint32_t next_snapshot_ms;
 
 // The 8051 has no spare internal RAM for the fit locals, so keep them on the
 // stack there. Other targets do not need the qualifier.
@@ -102,7 +105,6 @@ static int16_t slope_permille;
 static int16_t pas_grade_permille;
 static uint16_t slope_newest_ms;
 static uint16_t slope_last_update_ms;
-static uint16_t slope_last_send_ms;
 
 static uint16_t slope_now_ms;
 static uint16_t slope_pulses;
@@ -205,15 +207,23 @@ void app_process()
 		update_slope();
 	}
 
-	if ((uint16_t)(system_ms() - slope_last_send_ms) >= SLOPE_SEND_MS)
+	// One live snapshot: grade, cadence and both motor targets, all taken from
+	// this control-loop pass. 0xEB is swallowed by the middleman, so the display
+	// never sees it.
+	if (eventlog_is_enabled() && (int32_t)(system_ms() - next_snapshot_ms) >= 0)
 	{
-		slope_last_send_ms = (uint16_t)system_ms();
+		next_snapshot_ms = system_ms() + SNAPSHOT_SEND_MS;
 
-		int16_t grade_permille;
-		if (app_get_slope(&grade_permille))
-		{
-			eventlog_write_slope(grade_permille);
-		}
+		int16_t grade_permille = 0;
+		bool grade_valid = app_get_slope(&grade_permille);
+
+		eventlog_write_snapshot(
+			motor_get_target_current(),
+			motor_get_target_speed(),
+			pas_get_cadence_rpm_x10(),
+			grade_permille,
+			grade_valid
+		);
 	}
 
 	uint8_t target_current = 0;
