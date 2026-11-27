@@ -60,24 +60,29 @@ static uint16_t pretension_cutoff_speed_rpm_x10;
 static bool lights_state = false;
 
 // Every altitude sample is queued with the wheel tick count and the time it
-// arrived. Every SLOPE_UPDATE_MS the slope is taken between the newest entry and
-// the oldest one that is still inside SLOPE_WINDOW_MS.
-#define SLOPE_WINDOW_MS			4000
+// arrived. Every SLOPE_UPDATE_MS a least-squares fit of altitude against wheel
+// distance is made over the samples still inside SLOPE_WINDOW_MS.
+#define SLOPE_WINDOW_MS			3000
 #define SLOPE_UPDATE_MS			400
 
 // How often the computed grade is pushed to the middleman. It is for a display,
 // not for control, so a second is plenty and costs 4 bytes on a 1200-baud bus.
 #define SLOPE_SEND_MS			1000
 
-// Entries kept: 4 s of window at 8 Hz is 32 samples
+// The 8051 has no spare internal RAM for the fit locals, so keep them on the
+// stack there. Other targets do not need the qualifier.
+#if defined(BBSHD) || defined(BBS02)
+#define SLOPE_REENTRANT			__reentrant
+#else
+#define SLOPE_REENTRANT
+#endif
+
+// Entries kept: 3 s of window at 8 Hz is 24 samples; 32 leaves headroom
 #define SLOPE_FIFO_LEN			32
 
-// Above this the distance between the two entries does not fit in 16 bits
+// Above this the distance between the oldest and newest entry does not fit in
+// 16 bits
 #define SLOPE_MAX_PULSES		29
-
-// Height per unit of altitude from the display, scaled to 1/64 of a mm per
-// decimetre travelled: 10 mm per cm * 64 / 100 mm per dm = 6400
-#define SLOPE_HEIGHT_RATIO		6400
 
 typedef struct
 {
@@ -101,13 +106,24 @@ static uint16_t slope_last_send_ms;
 static uint16_t slope_now_ms;
 static uint16_t slope_pulses;
 static uint16_t slope_distance_mm;
-static uint16_t slope_ratio;
-static int16_t slope_altitude;
-static int16_t slope_limit;
+static uint8_t slope_count;
+static uint8_t slope_fit_oldest;
+static uint8_t slope_fit_count;
 static uint8_t slope_newest;
 static uint8_t slope_oldest;
 static uint8_t slope_prev;
 static uint8_t slope_i;
+
+static int32_t slope_sum_x;
+static int32_t slope_sum_y;
+static int32_t slope_sum_xy;
+static int32_t slope_sum_xx;
+static int32_t slope_num;
+static int32_t slope_den;
+static int32_t slope_x;
+static int32_t slope_y;
+static int16_t slope_oldest_altitude;
+static uint16_t slope_oldest_ticks;
 
 void apply_pas_cadence(uint8_t* target_current, uint8_t throttle_percent);
 #if HAS_TORQUE_SENSOR
@@ -409,6 +425,50 @@ void app_set_wheel_max_speed_rpm(uint16_t value)
 	}
 }
 
+// Least-squares fit of altitude (cm) against wheel distance. The x axis is the
+// wheel pulse offset from the oldest sample; the fitted cm/pulse slope is scaled
+// by wheel_mm_per_pulse to get the grade.
+static int16_t compute_slope_permille() SLOPE_REENTRANT
+{
+	uint8_t idx = slope_fit_oldest;
+
+	slope_oldest_ticks = slope_fifo[slope_fit_oldest].ticks;
+	slope_oldest_altitude = slope_fifo[slope_fit_oldest].altitude;
+
+	slope_sum_x = 0;
+	slope_sum_y = 0;
+	slope_sum_xy = 0;
+	slope_sum_xx = 0;
+
+	for (uint8_t i = 0; i < slope_fit_count; ++i)
+	{
+		// pulse counter wraps at 16 bits, subtract before widening
+		slope_x = (int32_t)(uint16_t)(slope_fifo[idx].ticks - slope_oldest_ticks);
+		slope_y = (int32_t)slope_fifo[idx].altitude - slope_oldest_altitude;
+
+		slope_sum_x += slope_x;
+		slope_sum_y += slope_y;
+		slope_sum_xy += slope_x * slope_y;
+		slope_sum_xx += slope_x * slope_x;
+
+		idx = (idx + 1 == SLOPE_FIFO_LEN) ? 0 : (uint8_t)(idx + 1);
+	}
+
+	slope_num = (int32_t)slope_fit_count * slope_sum_xy - slope_sum_x * slope_sum_y;
+	slope_den = (int32_t)slope_fit_count * slope_sum_xx - slope_sum_x * slope_sum_x;
+
+	if (slope_den <= 0 || wheel_mm_per_pulse == 0)
+	{
+		return 0;
+	}
+
+	// cm/pulse -> permille: 10 mm/cm * 1000 / wheel_mm_per_pulse
+	float slope = (float)slope_num / (float)slope_den;
+	float grade = slope * 10000.0f / (float)wheel_mm_per_pulse;
+
+	return (int16_t)CLAMP((int32_t)(grade + (grade >= 0.0f ? 0.5f : -0.5f)), -512, 512);
+}
+
 void update_slope()
 {
 	slope_now_ms = (uint16_t)system_ms();
@@ -421,6 +481,7 @@ void update_slope()
 
 	slope_newest = slope_fifo_head == 0 ? (uint8_t)(SLOPE_FIFO_LEN - 1) : (uint8_t)(slope_fifo_head - 1);
 	slope_oldest = slope_newest;
+	slope_count = 1;
 
 	// walk back while the older entry is still inside the window
 	for (slope_i = 1; slope_i < slope_fifo_count; ++slope_i)
@@ -433,6 +494,7 @@ void update_slope()
 		}
 
 		slope_oldest = slope_prev;
+		++slope_count;
 	}
 
 	if (slope_oldest == slope_newest)
@@ -457,24 +519,9 @@ void update_slope()
 		return;
 	}
 
-	slope_altitude = slope_fifo[slope_newest].altitude - slope_fifo[slope_oldest].altitude;
-
-	// ratio is 1/64 of a mm of altitude per decimetre travelled
-	slope_ratio = (uint16_t)(SLOPE_HEIGHT_RATIO / (slope_distance_mm / 100));
-
-	// keep altitude * ratio inside 16 bits, which only clips above 50% grade
-	slope_limit = (int16_t)(32767 / slope_ratio);
-
-	if (slope_altitude > slope_limit)
-	{
-		slope_altitude = slope_limit;
-	}
-	else if (slope_altitude < -slope_limit)
-	{
-		slope_altitude = -slope_limit;
-	}
-
-	slope_permille = (int16_t)((slope_altitude * (int16_t)slope_ratio) / 64);
+	slope_fit_oldest = slope_oldest;
+	slope_fit_count = slope_count;
+	slope_permille = compute_slope_permille();
 	slope_valid = true;
 }
 
