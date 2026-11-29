@@ -30,6 +30,9 @@
     <ClCompile Include="app.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="slope.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="eventlog.c">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -126,6 +129,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="sensors.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="slope.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="extcom.h">

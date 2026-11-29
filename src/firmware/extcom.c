@@ -15,6 +15,7 @@
 #include "motor.h"
 #include "battery.h"
 #include "app.h"
+#include "slope.h"
 #include "util.h"
 #include "version.h"
 #include "intellisense.h"
@@ -563,17 +564,16 @@ static int16_t process_write_pressure()
 
 	if (compute_checksum(msgbuf, PRESSURE_FRAME_LEN - 1) == msgbuf[PRESSURE_FRAME_LEN - 1])
 	{
-		uint32_t epoch = ((uint32_t)msgbuf[2] << 24) |
-			((uint32_t)msgbuf[3] << 16) |
-			((uint32_t)msgbuf[4] << 8) |
-			(uint32_t)msgbuf[5];
-
+		// [2..5] is a display timestamp that is not used, the reading is
+		// stamped by the firmware when it arrives. [6..9] is altitude in
+		// metres x100 (cm), big endian.
+		// TODO: Get rid of the display timeout
 		uint32_t value = ((uint32_t)msgbuf[6] << 24) |
 			((uint32_t)msgbuf[7] << 16) |
 			((uint32_t)msgbuf[8] << 8) |
 			(uint32_t)msgbuf[9];
 
-		app_push_pressure(epoch, (int32_t)value);
+		slope_push_altitude((int16_t)value);
 	}
 	else
 	{

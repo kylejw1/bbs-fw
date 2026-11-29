@@ -64,10 +64,6 @@ void app_set_lights(bool on);
 void app_set_operation_mode(uint8_t mode);
 void app_set_wheel_max_speed_rpm(uint16_t value);
 
-void app_push_pressure(uint32_t epoch, int32_t value_x100);
-bool app_get_slope(int16_t* grade_permille);
-uint16_t app_get_slope_age_ms();
-
 uint8_t app_get_assist_level();
 uint8_t app_get_lights();
 uint8_t app_get_status_code();
