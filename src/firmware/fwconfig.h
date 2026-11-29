@@ -9,12 +9,12 @@
 #define _FWCONFIG_H_
 
 // Slope calculation implementation:
-//   0 - least-squares fit over the last 3 s (slope.c)
-//   1 - alpha-beta filter (slope_alpha_beta.c), the default
-// Only the selected implementation is compiled. app.c and extcom.c pick the
-// matching calls with the same macro.
+//   0 - least-squares fit over the last 3 s (slope.c), the default
+//   1 - alpha-beta filter (slope_alpha_beta.c)
+// Both implementations expose the same functions from slope.h; only the
+// selected one is compiled.
 #ifndef SLOPE_FILTER_ALPHA_BETA
-#define SLOPE_FILTER_ALPHA_BETA		1
+#define SLOPE_FILTER_ALPHA_BETA		0
 #endif
 
 // Alpha-beta filter tuning. Lower beta smooths the climb rate more but reacts
