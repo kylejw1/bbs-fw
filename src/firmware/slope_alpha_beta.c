@@ -15,10 +15,9 @@
 #include "system.h"
 
 // Alpha weights how much of the prediction error goes into the altitude
-// estimate, beta how much goes into the climb rate. Tuned for the 8 Hz the
-// display sends readings at: smooth, but reacts to a ramp in about a second.
-#define SLOPE_AB_ALPHA				0.20f
-#define SLOPE_AB_BETA				0.04f
+// estimate, beta how much goes into the climb rate. Both are set in fwconfig.h:
+// the barometer is noisy and a grade is a small difference, so beta is kept low
+// enough that the climb rate is not dominated by that noise.
 
 // A gap this long makes the old prediction meaningless, so start over instead
 // of extrapolating across it.

@@ -17,6 +17,15 @@
 #define SLOPE_FILTER_ALPHA_BETA		1
 #endif
 
+// Alpha-beta filter tuning. Lower beta smooths the climb rate more but reacts
+// slower to a change in grade; see slope_alpha_beta.c.
+#ifndef SLOPE_AB_ALPHA
+#define SLOPE_AB_ALPHA				0.20f
+#endif
+#ifndef SLOPE_AB_BETA
+#define SLOPE_AB_BETA				0.01f
+#endif
+
 #if defined(BBSHD)
 	#define HAS_MOTOR_TEMP_SENSOR				1
 #else
