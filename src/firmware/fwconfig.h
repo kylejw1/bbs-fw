@@ -8,6 +8,15 @@
 #ifndef _FWCONFIG_H_
 #define _FWCONFIG_H_
 
+// Slope calculation implementation:
+//   0 - least-squares fit over the last 3 s (slope.c)
+//   1 - alpha-beta filter (slope_alpha_beta.c), the default
+// Only the selected implementation is compiled. app.c and extcom.c pick the
+// matching calls with the same macro.
+#ifndef SLOPE_FILTER_ALPHA_BETA
+#define SLOPE_FILTER_ALPHA_BETA		1
+#endif
+
 #if defined(BBSHD)
 	#define HAS_MOTOR_TEMP_SENSOR				1
 #else

@@ -6,6 +6,10 @@
  * Released under the GPL License, Version 3
  */
 
+#include "fwconfig.h"
+
+#if !SLOPE_FILTER_ALPHA_BETA
+
 #include "slope.h"
 #include "sensors.h"
 #include "system.h"
@@ -229,9 +233,10 @@ static void update_slope()
 	slope_valid = true;
 }
 
-void slope_set_wheel_mm_per_pulse(uint16_t value)
+void slope_set_wheel(uint16_t circumference_mm, uint8_t signals_per_rpm)
 {
-	wheel_mm_per_pulse = value;
+	wheel_mm_per_pulse = (uint16_t)(circumference_mm /
+		(signals_per_rpm > 0 ? signals_per_rpm : 1));
 }
 
 bool slope_get_grade(int16_t* grade_permille)
@@ -262,3 +267,10 @@ uint16_t slope_get_age_ms()
 
 	return (uint16_t)(system_ms() - slope_newest_ms);
 }
+
+#else
+
+// nothing to build when the alpha-beta implementation is selected
+typedef int slope_disabled;
+
+#endif

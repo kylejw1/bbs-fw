@@ -102,6 +102,7 @@ make all TARGET_CONTROLLER=BBS02</NMakeReBuildCommandLine>
     <ClCompile Include="extcom.c" />
     <ClCompile Include="main.c" />
     <ClCompile Include="slope.c" />
+    <ClCompile Include="slope_alpha_beta.c" />
     <ClCompile Include="throttle.c" />
     <ClCompile Include="tsdz2\adc.c" />
     <ClCompile Include="tsdz2\eeprom.c" />

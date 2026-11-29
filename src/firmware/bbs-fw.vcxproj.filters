@@ -33,6 +33,9 @@
     <ClCompile Include="slope.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="slope_alpha_beta.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="eventlog.c">
       <Filter>Source Files</Filter>
     </ClCompile>

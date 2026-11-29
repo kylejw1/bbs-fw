@@ -7,8 +7,8 @@
  */
 
 #include "app.h"
-#include "slope.h"
 #include "fwconfig.h"
+#include "slope.h"
 #include "cfgstore.h"
 #include "motor.h"
 #include "sensors.h"
@@ -1040,8 +1040,9 @@ void reload_assist_params()
 {
 	// circumference in mm, 798/100 approximated as *8 - /50 to keep this in 16 bits
 	uint16_t wheel_size_x10 = EXPAND_U16(g_config.wheel_size_inch_x10_u16h, g_config.wheel_size_inch_x10_u16l);
-	slope_set_wheel_mm_per_pulse((uint16_t)((wheel_size_x10 * 8 - wheel_size_x10 / 50) /
-		(g_config.speed_sensor_signals > 0 ? g_config.speed_sensor_signals : 1)));
+	uint16_t wheel_mm = (uint16_t)(wheel_size_x10 * 8 - wheel_size_x10 / 50);
+
+	slope_set_wheel(wheel_mm, g_config.speed_sensor_signals);
 
 	if (assist_level < ASSIST_PUSH)
 	{

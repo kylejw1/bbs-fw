@@ -15,11 +15,12 @@
 #include "motor.h"
 #include "battery.h"
 #include "app.h"
-#include "slope.h"
 #include "util.h"
 #include "version.h"
 #include "intellisense.h"
+
 #include "fwconfig.h"
+#include "slope.h"
 
 #include <stdint.h>
 #include <stdbool.h>
