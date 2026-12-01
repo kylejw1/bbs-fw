@@ -14,7 +14,7 @@
 // Only the selected implementation is compiled. app.c and extcom.c pick the
 // matching calls with the same macro.
 #ifndef SLOPE_FILTER_ALPHA_BETA
-#define SLOPE_FILTER_ALPHA_BETA		1
+#define SLOPE_FILTER_ALPHA_BETA		0
 #endif
 
 // Alpha-beta filter tuning. Lower beta smooths the climb rate more but reacts
