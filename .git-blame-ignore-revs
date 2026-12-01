@@ -1,0 +1,10 @@
+# Commits that only normalize line endings.
+#
+# Enable locally with:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+#
+# or for a one-off:
+#   git blame --ignore-revs-file .git-blame-ignore-revs -- <path>
+
+# Normalize line endings to LF
+e36742c917421df19c1d46afa7ea9bec48e3af8a

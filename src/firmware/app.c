@@ -196,7 +196,7 @@ void app_process()
 
 		uint8_t cur_pas_cadence_rpm_x10 = pas_get_cadence_rpm_x10();
 
-		uint8_t pas_target_speed_pct = compute_PAS_target_speed_pct(); // Always keep PAS target speed updated based on cadence.
+		uint8_t pas_target_speed_pct = compute_PAS_target_speed_pct_V2(); // Always keep PAS target speed updated based on cadence.
 
 		// override target cadence if configured in assist level
 		if (throttle_override &&
@@ -1122,18 +1122,28 @@ uint8_t compute_PAS_target_speed_pct_V2()
 		next_fetch_current_cadence_rpm_x10 = system_ms() + 100;
 		current_raw_pas_cadence_x10 = pas_get_cadence_rpm_x10();
 
-		if (current_raw_pas_cadence_x10 < 300)
+		// If we're crawling, for example in crowded area, don't use the offset
+		// Otherwise, add the offset now
+		if (current_raw_pas_cadence_x10 > 300)
 		{
-			current_PAS_target_speed_pct = (uint8_t)MAP32(current_raw_pas_cadence_x10, 0, 1000, 0, 100);
+			current_raw_pas_cadence_x10 += (uint16_t)assist_level_data.level.target_rpm_offset * 10;
 		}
-		else
+
+		// Still want to apply the slope augment if we're crawling as when we're on a hill the crawl may be due to the tough climb
+		if (slope_get_grade(&pas_grade_permille) && pas_grade_permille > 0)
 		{
-			current_PAS_target_speed_pct = (uint8_t)MAP32(current_raw_pas_cadence_x10, 0, 1200, 0, 100) + 5;
+			current_raw_pas_cadence_x10 += (uint16_t)pas_grade_permille;
 		}
+
+		current_PAS_target_speed_pct = (uint8_t)MAP32(current_raw_pas_cadence_x10, 0, MAX_CADENCE_RPM_X10, 0, 100);
 		// Clip between 10% (to help startup) and 100%
 		current_PAS_target_speed_pct = CLAMP(current_PAS_target_speed_pct, 10, 100);
 
-		filtered_PAS_target_speed_pct = EXPONENTIAL_FILTER(filtered_PAS_target_speed_pct, current_PAS_target_speed_pct, 4);
+		// Leaving this commented as I'm 50/50 on whether I want the low pass
+		// TODO: Decide if low pass filter is warranted here or we just leave it to the motor.c logic
+		// filtered_PAS_target_speed_pct = EXPONENTIAL_FILTER(filtered_PAS_target_speed_pct, current_PAS_target_speed_pct, 4);
+		filtered_PAS_target_speed_pct = current_PAS_target_speed_pct;
 	}
 	return filtered_PAS_target_speed_pct;
 }
+
