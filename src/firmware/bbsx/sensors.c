@@ -82,7 +82,7 @@ static bool pas_prev2;
 static uint16_t pas_stop_delay_periods;
 
 static volatile uint16_t speed_ticks_period_length; // pulse length counted in interrupt frequency (100us)
-static uint16_t speed_period_counter;
+static volatile uint16_t speed_period_counter;
 static bool speed_prev_state;
 static volatile uint16_t speed_pulse_counter;
 static uint8_t speed_ticks_per_rpm;
@@ -289,6 +289,29 @@ uint16_t speed_sensor_get_pulse_counter()
 	ET0 = 1;
 
 	return tmp;
+}
+
+// Position of the wheel inside the current revolution, 0 right after a pulse and
+// 15 just before the next one. Gives the fit a continuous distance instead of
+// whole revolutions, which is what matters when a window only spans two.
+uint8_t speed_sensor_get_pulse_frac()
+{
+	static uint16_t elapsed;
+	static uint16_t scale;
+
+	ET0 = 0; // disable timer0 interrupts
+	elapsed = speed_period_counter;
+	scale = speed_ticks_period_length >> 4;
+	ET0 = 1;
+
+	if (scale == 0)
+	{
+		return 0;
+	}
+
+	elapsed /= scale;
+
+	return elapsed > 15 ? (uint8_t)15 : (uint8_t)elapsed;
 }
 
 

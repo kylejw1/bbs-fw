@@ -27,6 +27,7 @@ void speed_sensor_set_signals_per_rpm(uint8_t num_signals);
 bool speed_sensor_is_moving();
 uint16_t speed_sensor_get_rpm_x10();
 uint16_t speed_sensor_get_pulse_counter();
+uint8_t speed_sensor_get_pulse_frac();
 
 uint16_t hall_get_motor_rpm_x10();
 

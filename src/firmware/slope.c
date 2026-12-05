@@ -16,9 +16,14 @@
 #include "util.h"
 
 // A grade is fitted from the altitude readings the display sends: every reading
-// is stored with the wheel pulse count and the time it arrived, and each new
-// reading triggers a least-squares fit of altitude against wheel distance over
-// the readings from the last SLOPE_WINDOW_MS.
+// is stored with the wheel pulse count, how far the wheel is into its current
+// revolution, and the time it arrived. Each new reading triggers a least-squares
+// fit of altitude against wheel distance over the readings from the last
+// SLOPE_WINDOW_MS.
+//
+// The revolution fraction matters: at walking pace a 3 s window is only about two
+// revolutions, and fitting against whole revolutions there reads the grade up to
+// 20% low.
 //
 // Readings arrive at 8 Hz, so the ring below covers 4 s, enough for the window.
 // Slower readings are bounded by the window, faster ones by the ring.
@@ -46,6 +51,7 @@ typedef struct
 {
 	uint16_t epoch;			// firmware ms when the reading arrived
 	uint16_t ticks;			// wheel pulse counter at that time
+	uint16_t pos;			// ticks * 16 + how far into the revolution, 0-15
 	int16_t altitude_cm;	// altitude in cm (the wire value is metres x100)
 } altitude_sample_t;
 
@@ -61,7 +67,7 @@ static uint16_t slope_newest_ms;
 
 // Fit accumulators are kept out of the stack as well, see SLOPE_REENTRANT.
 static uint16_t slope_pulses;
-static uint16_t slope_distance_mm;
+static int16_t slope_x_span;
 
 static int32_t slope_sum_x;
 static int32_t slope_sum_y;
@@ -72,14 +78,18 @@ static int32_t slope_den;
 static int32_t slope_x;
 static int32_t slope_y;
 static int16_t slope_first_altitude;
-static uint16_t slope_first_ticks;
+static uint16_t slope_first_pos;
 
 static void update_slope();
 
 void slope_push_altitude(int16_t altitude_cm)
 {
-	altitude_fifo[altitude_fifo_head].epoch = (uint16_t)system_ms();
+	// the fraction is folded into a sixteenth-of-a-revolution wheel position so
+	// the fit only has to subtract it
 	altitude_fifo[altitude_fifo_head].ticks = speed_sensor_get_pulse_counter();
+	altitude_fifo[altitude_fifo_head].pos = (uint16_t)(altitude_fifo[altitude_fifo_head].ticks * 16u
+		+ speed_sensor_get_pulse_frac());
+	altitude_fifo[altitude_fifo_head].epoch = (uint16_t)system_ms();
 	altitude_fifo[altitude_fifo_head].altitude_cm = altitude_cm;
 
 	++altitude_fifo_head;
@@ -119,15 +129,15 @@ static uint8_t newest_index()
 }
 
 // Least-squares fit of altitude (cm) against wheel distance over `count`
-// readings starting at ring index `first`. The x axis is the wheel pulse offset
-// from that first reading; the fitted cm/pulse slope is scaled by
-// wheel_mm_per_pulse to get the grade.
+// readings starting at ring index `first`. The x axis is the wheel travel since
+// that first reading in sixteenths of a revolution; the fitted cm per x unit is
+// scaled by wheel_mm_per_pulse to get the grade.
 static int16_t compute_slope_permille(uint8_t first, uint8_t count) SLOPE_REENTRANT
 {
 	uint8_t idx = first;
 	uint8_t i;
 
-	slope_first_ticks = altitude_fifo[first].ticks;
+	slope_first_pos = altitude_fifo[first].pos;
 	slope_first_altitude = altitude_fifo[first].altitude_cm;
 
 	slope_sum_x = 0;
@@ -139,8 +149,8 @@ static int16_t compute_slope_permille(uint8_t first, uint8_t count) SLOPE_REENTR
 	// taken
 	for (i = 0; i < count; ++i)
 	{
-		// pulse counter wraps at 16 bits, subtract before widening
-		slope_x = (int32_t)(uint16_t)(altitude_fifo[idx].ticks - slope_first_ticks);
+		// wheel position wraps at 16 bits, subtract before widening
+		slope_x = (int32_t)(uint16_t)(altitude_fifo[idx].pos - slope_first_pos);
 		slope_y = (int32_t)altitude_fifo[idx].altitude_cm - slope_first_altitude;
 
 		slope_sum_x += slope_x;
@@ -159,9 +169,9 @@ static int16_t compute_slope_permille(uint8_t first, uint8_t count) SLOPE_REENTR
 		return 0;
 	}
 
-	// cm/pulse -> permille: 10 mm/cm * 1000 / wheel_mm_per_pulse
+	// cm per 1/16 revolution -> permille: 16 * 10 mm/cm * 1000 / wheel_mm_per_pulse
 	float slope = (float)slope_num / (float)slope_den;
-	float grade = slope * 10000.0f / (float)wheel_mm_per_pulse;
+	float grade = slope * 160000.0f / (float)wheel_mm_per_pulse;
 
 	return (int16_t)CLAMP((int32_t)(grade + (grade >= 0.0f ? 0.5f : -0.5f)), -512, 512);
 }
@@ -214,15 +224,17 @@ static void update_slope()
 
 	slope_pulses = (uint16_t)(altitude_fifo[newest].ticks - altitude_fifo[first].ticks);
 
-	if (slope_pulses == 0 || slope_pulses > SLOPE_MAX_PULSES)
+	if (slope_pulses > SLOPE_MAX_PULSES || wheel_mm_per_pulse == 0)
 	{
 		slope_valid = false;
 		return;
 	}
 
-	slope_distance_mm = slope_pulses * wheel_mm_per_pulse;
+	// sixteenths of a revolution; 8 of them is about half a wheel, the shortest
+	// baseline worth fitting over
+	slope_x_span = (int16_t)(uint16_t)(altitude_fifo[newest].pos - altitude_fifo[first].pos);
 
-	if (slope_distance_mm < 100)
+	if (slope_x_span < 8)
 	{
 		slope_valid = false;
 		return;
